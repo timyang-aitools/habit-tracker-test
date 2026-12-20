@@ -214,7 +214,7 @@
     const m = METRICS[metric];
     const short = (d) => `${+d.slice(5, 7)}/${+d.slice(8)}`;
     $('averages').replaceChildren(...Core.weeklyAverages(days, metric, today(), 4).map((w, n) => {
-      const span = `${n ? '' : '本週 '}${short(w.start)}–${short(w.end)}`;
+      const span = n ? `${short(w.start)}–${short(w.end)}` : '本週';
       const text = w.count ? `平均 ${+w.mean.toFixed(m.decimals ? 1 : 0)} ${m.unit}（記了 ${w.count} 天）` : '沒有紀錄';
       return el('li', {}, el('span', {}, span), el('span', {}, text));
     }));

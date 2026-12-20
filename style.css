@@ -18,6 +18,9 @@
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+/* 快速連點不要變成點兩下放大；兩指縮放仍然可用。 */
+html, body, .tile, button, .button { touch-action: manipulation; }
+button, .button { -webkit-user-select: none; user-select: none; }
 body {
   margin: 0 auto; max-width: 560px; background: var(--bg); color: var(--ink);
   font: 16px/1.55 -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", sans-serif;
@@ -101,7 +104,7 @@ button:active, .button:active { opacity: .7; }
 #chart-read strong { display: block; font: 600 2.2rem/1.2 var(--num); font-variant-numeric: tabular-nums; }
 #chart-read small { font-size: 1rem; font-weight: 400; color: var(--soft); margin-left: 4px; }
 #chart-read span { color: var(--soft); font-size: .875rem; }
-#chart svg { display: block; width: 100%; height: auto; touch-action: pan-y; }
+#chart svg { display: block; width: 100%; height: auto; touch-action: pan-y pinch-zoom; }
 #chart text { fill: var(--soft); font-size: 12px; }
 .grid { stroke: var(--line); }
 .line { fill: none; stroke: var(--c); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
