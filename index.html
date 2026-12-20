@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#f2f3f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e1014" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-title" content="習慣紀錄">
+<title>習慣紀錄（測試版）</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>習慣紀錄<small>測試版</small></h1>
+  <p class="notice">資料只存在這台裝置。換手機或清除瀏覽器資料前，請先<a href="#backup">匯出備份</a>。</p>
+</header>
+<main>
+  <p id="fatal" class="alert" role="alert" hidden></p>
+
+  <section id="install" class="card" hidden>
+    <h2>先加到主畫面，再開始記</h2>
+    <p id="install-text"></p>
+    <div class="actions">
+      <button type="button" id="install-btn" hidden>加到主畫面</button>
+      <button type="button" id="install-close">不用了</button>
+    </div>
+  </section>
+
+  <form id="form" novalidate autocomplete="off">
+    <div class="day">
+      <h2 id="day-name">今天</h2>
+      <div class="day-nav">
+        <button type="button" id="prev-day" class="arrow" aria-label="前一天">‹</button>
+        <input type="date" id="date" aria-label="日期" required>
+        <button type="button" id="next-day" class="arrow" aria-label="後一天">›</button>
+      </div>
+    </div>
+    <div id="fields"></div>
+    <div id="errors"></div>
+    <p class="hint">沒記的項目留白就好。清空後儲存，會刪掉那一項。</p>
+    <button type="submit">儲存</button>
+    <p id="form-msg" class="msg" role="status"></p>
+  </form>
+
+  <section id="trend">
+    <h2>趨勢</h2>
+    <div class="seg" id="metric-tabs" role="group" aria-label="項目"></div>
+    <div class="card">
+      <div>
+        <p id="chart-read" role="status"></p>
+        <div id="chart"></div>
+        <div class="seg" id="range-tabs" role="group" aria-label="期間"></div>
+      </div>
+      <div>
+        <h3>每週平均</h3>
+        <ul id="averages"></ul>
+        <p class="hint">週一到週日為一週。只計算有記的日子，漏記不當成 0。</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="history">
+    <h2>所有紀錄</h2>
+    <div class="card">
+      <div class="scroll" id="records">
+        <table>
+          <thead><tr id="thead"></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <p id="empty" class="hint">還沒有紀錄。在上面填一項，儲存後就會出現在這裡。</p>
+      <button type="button" id="more" hidden>顯示更多</button>
+    </div>
+  </section>
+
+  <section id="backup">
+    <h2>備份</h2>
+    <div class="card">
+      <p class="hint">備份檔沒有加密，裡面是你的健康紀錄，請存在信任的地方。</p>
+      <div class="actions">
+        <button type="button" id="export">匯出備份</button>
+        <input type="file" id="import" class="sr" accept=".json,application/json">
+        <label class="button" for="import">匯入備份</label>
+      </div>
+      <div id="import-review" role="group" aria-label="確認匯入" tabindex="-1" hidden>
+        <p id="import-summary"></p>
+        <div id="conflict-box">
+          <div class="scroll conflicts">
+            <table>
+              <thead><tr><th scope="col">日期</th><th scope="col">項目</th><th scope="col">裝置上</th><th scope="col">備份檔</th></tr></thead>
+              <tbody id="conflict-rows"></tbody>
+            </table>
+          </div>
+          <label class="choice"><input type="radio" name="conflict" id="keep-device" checked> 保留裝置上的數字</label>
+          <label class="choice"><input type="radio" name="conflict" id="use-backup"> 改用備份檔的數字</label>
+        </div>
+        <p class="hint">備份之後才刪除的紀錄，匯入後會再出現。</p>
+        <div class="actions">
+          <button type="button" id="import-ok">確認匯入</button>
+          <button type="button" id="import-cancel">取消</button>
+        </div>
+      </div>
+      <p id="backup-msg" class="msg" role="status"></p>
+      <button type="button" id="wipe" class="plain danger">刪除這台裝置上的所有紀錄</button>
+    </div>
+  </section>
+</main>
+<footer>
+  <h2>隱私與聲明</h2>
+  <p>不需要帳號。你的紀錄只存在這台裝置的瀏覽器裡，不會傳給我們或任何人，也沒有廣告或追蹤碼。下載網頁時，網站主機可能會留下一般連線紀錄（例如 IP 位址），其中不含你的健康紀錄。</p>
+  <p>這個工具只用來記錄，不提供醫療建議、診斷或治療。身體不舒服或有健康疑問，請找醫師或其他專業人員。</p>
+</footer>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
