@@ -14,7 +14,6 @@
   }
 
   const ORIGINAL = 'habit-log.v1-original'; // 升級前的第 1 版原始內容
-  const MEALS_ON = 'habit-log.meals-on';
   const GATE = '還沒儲存，請先選擇要不要備份。';
 
   let days = {};
@@ -216,8 +215,6 @@
   const PORTIONS = [[0.5, '½'], [1, '1'], [1.5, '1½'], [2, '2']];
   const RECENT = 'recent'; // 選餐視窗的「最近吃過」
   const OWN = 'own'; // 選餐視窗的「自己新增的」
-  let mealsOn = false;
-  try { mealsOn = localStorage.getItem(MEALS_ON) === '1'; } catch { /* 無法讀取時維持關閉 */ }
   let undoId = null; // 剛加入的那一筆
   let editing = null; // 編輯視窗目前在改什麼
   let picking = null; // 選餐視窗：記到哪一餐、選了哪一款
@@ -249,10 +246,15 @@
     if (!d) sayMeal($('form-msg').textContent);
     return d;
   }
+  // 餐點變了，趨勢圖的熱量和「所有紀錄」也要跟著更新。
+  function afterFood() {
+    fill();
+    render();
+  }
   function saveFood(change) {
     const err = commit(null, change);
     if (err) sayMeal(err);
-    else fill();
+    else afterFood();
     return !err;
   }
 
@@ -275,9 +277,6 @@
     return el('li', {}, b);
   }
   function renderMeals() {
-    $('meals').hidden = !mealsOn;
-    $('meals-on').checked = mealsOn;
-    if (!mealsOn) return;
     const focused = document.activeElement && document.activeElement.id;
     const list = food.meals[formDate] || [];
     const day = formDate === today() ? '今天' : `${+formDate.slice(5, 7)}/${+formDate.slice(8)} `;
@@ -362,7 +361,7 @@
     const err = commit(null, (f) => Core.addMeal(override ? { ...f, overrides: { ...f.overrides, [it.id]: override } } : f, d, slot, item, mealId, portion));
     if (err) return say('pick-msg', err, true);
     $('pick-dialog').close();
-    fill();
+    afterFood();
     sayMeal(`已記到${SLOT_NAMES[slot]}：${item.fullName || item.name} ${portionText(portion)} 份`, mealId);
   }
   $('portions').append(...PORTIONS.map(([v, label]) => button(`portion-${String(v).replace('.', '-')}`, '', label, `${label} 份`, () => logPick(v))));
@@ -381,18 +380,6 @@
   $('pick-search').addEventListener('input', renderPicker);
   $('pick-new').addEventListener('click', () => openItem({ kind: 'new' }));
   $('pick-close').addEventListener('click', () => $('pick-dialog').close());
-  $('meals-on').addEventListener('change', () => {
-    const on = $('meals-on').checked;
-    try { localStorage.setItem(MEALS_ON, on ? '1' : '0'); }
-    catch {
-      $('meals-on').checked = mealsOn;
-      return say('settings-msg', '設定無法儲存。', true);
-    }
-    mealsOn = on;
-    sayMeal('');
-    renderMeals();
-    say('settings-msg', on ? '已打開，餐點區在「儲存」按鈕下方。' : '已隱藏，記過的餐點都還在。');
-  });
 
   // ---------- 編輯餐點 ----------
   function openItem(target, hint) {
@@ -435,7 +422,7 @@
     if (then) then();
     if ($('pick-dialog').open) renderPicker();
     sayMeal('');
-    fill();
+    afterFood();
   }
   $('item-form').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -503,7 +490,10 @@
       $(id).append(b);
     }
   }
-  tabs('metric-tabs', KEYS.map((k) => [k, METRICS[k].label]), () => metric, (v) => { metric = v; });
+  // 趨勢多一項熱量，從餐點加總而來，不能手動輸入。
+  const TREND = { ...METRICS, kcal: { label: '熱量', unit: '大卡', decimals: 0 } };
+  const view = () => Core.withKcal(days, food);
+  tabs('metric-tabs', Object.keys(TREND).map((k) => [k, TREND[k].label]), () => metric, (v) => { metric = v; });
   tabs('range-tabs', [[7, '7 天'], [30, '30 天'], [90, '90 天']], () => range, (v) => { range = v; });
 
   function niceStep(span) {
@@ -512,9 +502,10 @@
     return [1, 2, 5, 10].find((x) => x * p >= raw) * p;
   }
   function renderAverages() {
-    const m = METRICS[metric];
+    const m = TREND[metric];
     const short = (d) => `${+d.slice(5, 7)}/${+d.slice(8)}`;
-    $('averages').replaceChildren(...Core.weeklyAverages(days, metric, today(), 4).map((w, n) => {
+    $('avg-note').textContent = metric === 'kcal' ? '只算有記餐點的天數，是有記到的熱量，不一定是實際吃的總量。' : '只計算有記的日子，漏記不當成 0。';
+    $('averages').replaceChildren(...Core.weeklyAverages(view(), metric, today(), 4).map((w, n) => {
       const span = n ? `${short(w.start)}–${short(w.end)}` : '本週';
       const text = w.count ? `平均 ${+w.mean.toFixed(m.decimals ? 1 : 0)} ${m.unit}（記了 ${w.count} 天）` : '沒有紀錄';
       return el('li', {}, el('span', {}, span), el('span', {}, text));
@@ -523,14 +514,15 @@
   function renderChart() {
     $('trend').dataset.metric = metric;
     renderAverages();
-    const m = METRICS[metric];
+    const m = TREND[metric];
+    const all = view();
     const box = $('chart');
     box.replaceChildren();
     const end = today();
     const pts = [];
     for (let i = 0; i < range; i++) {
       const day = Core.addDays(end, i - range + 1);
-      if (days[day] && metric in days[day]) pts.push({ i, day, v: days[day][metric] });
+      if (all[day] && metric in all[day]) pts.push({ i, day, v: all[day][metric] });
     }
     if (!pts.length) { $('chart-read').textContent = `這段期間沒有${m.label}紀錄。`; return; }
 
@@ -616,13 +608,14 @@
   }
 
   // ---------- 列表 ----------
-  $('thead').append(el('th', { scope: 'col' }, '日期'), ...KEYS.map((k) => el('th', { scope: 'col' }, METRICS[k].label)));
+  $('thead').append(el('th', { scope: 'col' }, '日期'), ...Object.keys(TREND).map((k) => el('th', { scope: 'col' }, TREND[k].label)));
   function renderRows() {
+    const days = view(); // 只記了餐點的日子也要列出來
     const all = Object.keys(days).sort().reverse();
     $('rows').replaceChildren(...all.slice(0, shown).map((d) => {
       const b = el('button', { type: 'button', 'aria-label': `修改 ${d}` }, d);
       b.addEventListener('click', () => { if (openDate(d)) $('form').scrollIntoView({ block: 'center' }); });
-      return el('tr', {}, el('td', {}, b), ...KEYS.map((k) => el('td', {}, k in days[d] ? String(days[d][k]) : '－')));
+      return el('tr', {}, el('td', {}, b), ...Object.keys(TREND).map((k) => el('td', {}, !(k in days[d]) ? '－' : k === 'kcal' ? days[d][k].toLocaleString('en-US') : String(days[d][k]))));
     }));
     $('empty').hidden = all.length > 0;
     $('records').hidden = all.length === 0;
@@ -712,8 +705,7 @@
     fill();
     render();
     const n = r.conflicts.length;
-    say('backup-msg', `匯入完成：新增 ${r.added} 項` + (n ? `，${n} 項不同的數字${useBackup ? '已改用備份檔' : '保留裝置上的'}。` : '。')
-      + (!mealsOn && !Core.isFoodEmpty(incoming.food) ? '裡面有餐點資料，到「設定」打開「記錄餐點熱量」就看得到。' : ''));
+    say('backup-msg', `匯入完成：新增 ${r.added} 項` + (n ? `，${n} 項不同的數字${useBackup ? '已改用備份檔' : '保留裝置上的'}。` : '。'));
   });
 
   $('import').addEventListener('change', async () => {

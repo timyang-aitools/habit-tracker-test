@@ -188,6 +188,12 @@
     }
     return { ...food, meals };
   }
+  // 每天的紀錄加上餐點熱量合計。沒記餐點的日子不加，不能當成 0。
+  function withKcal(days, food) {
+    const out = { ...days };
+    for (const day of Object.keys(food.meals)) out[day] = { ...out[day], kcal: totalKcal(food.meals[day]) };
+    return out;
+  }
   // 最近吃過的餐點編號，新的在前，不重複。
   function recentItemIds(food) {
     const seen = new Set();
@@ -329,5 +335,5 @@
   }
 
   return { METRICS, KEYS, MAX_IMPORT_BYTES, dateKey, addDays, isDateKey, parseInput, parseBackup, serialize, merge, setEntry, buildPatch, weeklyAverages,
-    SLOTS, parseStore, emptyFood, isFoodEmpty, eatenKcal, eatenProtein, totalKcal, mealNumbers, packTotals, addMeal, changeMeal, recentItemIds, mergeFood };
+    SLOTS, parseStore, emptyFood, isFoodEmpty, eatenKcal, eatenProtein, totalKcal, mealNumbers, packTotals, addMeal, changeMeal, recentItemIds, withKcal, mergeFood };
 });

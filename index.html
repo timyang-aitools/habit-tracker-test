@@ -47,13 +47,14 @@
     <p id="form-msg" class="msg" role="status"></p>
   </form>
 
-  <section id="meals" hidden>
+  <section id="meals">
     <h2 id="meal-total">餐點</h2>
-    <div id="slots"></div>
+    <!-- 放在四格上面，不浮在畫面上，才不會擋住下面的「＋」。 -->
     <div id="meal-bar" hidden>
       <p id="meal-msg" class="msg" role="status"></p>
       <button type="button" id="meal-undo" hidden>復原</button>
     </div>
+    <div id="slots"></div>
   </section>
 
   <section id="trend">
@@ -68,7 +69,7 @@
       <div>
         <h3>每週平均</h3>
         <ul id="averages"></ul>
-        <p class="hint">週一到週日為一週。只計算有記的日子，漏記不當成 0。</p>
+        <p class="hint">週一到週日為一週。<span id="avg-note">只計算有記的日子，漏記不當成 0。</span></p>
       </div>
     </div>
   </section>
@@ -116,15 +117,6 @@
       </div>
       <p id="backup-msg" class="msg" role="status"></p>
       <button type="button" id="wipe" class="plain danger">刪除這台裝置上的所有紀錄</button>
-    </div>
-  </section>
-
-  <section id="settings">
-    <h2>設定</h2>
-    <div class="card">
-      <label class="choice"><input type="checkbox" id="meals-on"> 記錄餐點熱量</label>
-      <p class="hint">按早、午、晚餐或點心的「＋」，選餐點和份量就記好。關閉只會隱藏，不會刪除已經記的餐點。</p>
-      <p id="settings-msg" class="msg" role="status"></p>
     </div>
   </section>
 </main>
