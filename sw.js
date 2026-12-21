@@ -1,6 +1,6 @@
 // 離線可用。只快取網頁檔案，不碰使用者紀錄。改版時要更新 CACHE 的編號。
 const PREFIX = 'habit-log-';
-const CACHE = PREFIX + '9';
+const CACHE = PREFIX + '10';
 const FILES = ['./', 'index.html', 'style.css', 'core.js', 'meals.js','app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {

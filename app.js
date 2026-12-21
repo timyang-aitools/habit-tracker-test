@@ -215,17 +215,12 @@
   const PORTIONS = [[0.5, '½'], [1, '1'], [1.5, '1½'], [2, '2']];
   const RECENT = 'recent'; // 選餐視窗的「最近吃過」
   const OWN = 'own'; // 選餐視窗的「自己新增的」
-  let undoId = null; // 剛加入的那一筆
   let editing = null; // 編輯視窗目前在改什麼
   let picking = null; // 選餐視窗：記到哪一餐、選了哪一款
   const portionText = (p) => (PORTIONS.find(([v]) => v === p) || [p, String(p)])[1];
 
-  function sayMeal(text, undo) {
-    undoId = undo || null;
-    $('meal-msg').textContent = text;
-    $('meal-undo').hidden = !undoId;
-    $('meal-bar').hidden = !text; // 不用 CSS 的 :has(:empty)，WebKit 有時不會重新計算
-  }
+  // 餐點區只顯示問題，例如日期不對或無法儲存；記好了看四格就知道。
+  const sayMeal = (text) => say('meal-msg', text, !!text);
   // 使用者改過的數字優先於內建的。
   const withOwn = (it) => (food.overrides[it.id] ? { ...it, ...food.overrides[it.id], status: 'own' } : it);
   function findItem(id) {
@@ -258,23 +253,23 @@
     return !err;
   }
 
-  $('meal-undo').addEventListener('click', () => {
-    const id = undoId;
-    if (id && saveFood((f) => Core.changeMeal(f, id, () => null))) sayMeal('已復原。');
-  });
 
   function button(id, cls, text, label, click) {
     const b = el('button', { type: 'button', id, class: cls, 'aria-label': label }, text);
     b.addEventListener('click', click);
     return b;
   }
-  // 點一下打開視窗，改份量、改數字或刪除都在裡面。
+  // 點名稱打開視窗改份量或數字；右上角的 × 直接刪除，不另外確認。
   function eatenRow(m) {
     const protein = Core.eatenProtein(m);
     const b = el('button', { type: 'button', id: `meal-${m.id}`, class: 'meal-main' },
       `${m.name} × ${portionText(m.portion)} 份`, el('small', {}, `${Core.eatenKcal(m)} 大卡` + (protein === null ? '' : `・蛋白質 ${protein} 公克`)));
     b.addEventListener('click', () => openItem({ kind: 'meal', id: m.id }));
-    return el('li', {}, b);
+    const cross = el('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, el('path', { d: 'M7 7l10 10M17 7L7 17' }));
+    const del = button(`del-${m.id}`, 'del', cross, `刪除${m.name}`, () => {
+      if (saveFood((f) => Core.changeMeal(f, m.id, () => null))) sayMeal('');
+    });
+    return el('li', {}, b, del);
   }
   function renderMeals() {
     const focused = document.activeElement && document.activeElement.id;
@@ -361,8 +356,8 @@
     const err = commit(null, (f) => Core.addMeal(override ? { ...f, overrides: { ...f.overrides, [it.id]: override } } : f, d, slot, item, mealId, portion));
     if (err) return say('pick-msg', err, true);
     $('pick-dialog').close();
+    sayMeal('');
     afterFood();
-    sayMeal(`已記到${SLOT_NAMES[slot]}：${item.fullName || item.name} ${portionText(portion)} 份`, mealId);
   }
   $('portions').append(...PORTIONS.map(([v, label]) => button(`portion-${String(v).replace('.', '-')}`, '', label, `${label} 份`, () => logPick(v))));
   $('amount-log').addEventListener('click', () => {

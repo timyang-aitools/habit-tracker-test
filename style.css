@@ -129,9 +129,13 @@ button:active, .button:active { opacity: .7; }
 .slot-head h3 { margin: 0; font-size: 1rem; }
 .slot-sum { flex: 1; color: var(--soft); font-size: .9rem; font-variant-numeric: tabular-nums; }
 .slot .add { width: 44px; padding: 0; font-size: 1.3rem; }
-.slot .meal-list { margin: 0 10px 0 0; }
-#meal-bar { margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 8px 8px 14px; border-radius: 14px; background: var(--ink); color: var(--bg); }
-#meal-bar .msg { margin: 0; color: inherit; min-height: 44px; display: flex; align-items: center; overflow-wrap: anywhere; min-width: 0; }
+.slot .meal-list { margin: 0; }
+#meal-msg { margin: 0 4px 10px; }
+#slots .meal-list li { display: flex; align-items: flex-start; }
+#slots .meal-main { flex: 1; min-width: 0; }
+/* 圖示小，但可以按的範圍有 44×44。 */
+.del { flex: none; width: 44px; min-height: 44px; padding: 0; background: none; color: var(--soft); }
+.del svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
 .dialog-head h2 { margin: 0; }
 #pick-hint:empty { display: none; }
