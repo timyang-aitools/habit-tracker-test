@@ -47,6 +47,15 @@
     <p id="form-msg" class="msg" role="status"></p>
   </form>
 
+  <section id="meals" hidden>
+    <h2 id="meal-total">餐點</h2>
+    <div id="slots"></div>
+    <div id="meal-bar" hidden>
+      <p id="meal-msg" class="msg" role="status"></p>
+      <button type="button" id="meal-undo" hidden>復原</button>
+    </div>
+  </section>
+
   <section id="trend">
     <h2>趨勢</h2>
     <div class="seg" id="metric-tabs" role="group" aria-label="項目"></div>
@@ -99,7 +108,7 @@
           <label class="choice"><input type="radio" name="conflict" id="keep-device" checked> 保留裝置上的數字</label>
           <label class="choice"><input type="radio" name="conflict" id="use-backup"> 改用備份檔的數字</label>
         </div>
-        <p class="hint">備份之後才刪除的紀錄，匯入後會再出現。</p>
+        <p class="hint">備份之後才刪除的紀錄和餐點，匯入後會再出現。</p>
         <div class="actions">
           <button type="button" id="import-ok">確認匯入</button>
           <button type="button" id="import-cancel">取消</button>
@@ -109,13 +118,83 @@
       <button type="button" id="wipe" class="plain danger">刪除這台裝置上的所有紀錄</button>
     </div>
   </section>
+
+  <section id="settings">
+    <h2>設定</h2>
+    <div class="card">
+      <label class="choice"><input type="checkbox" id="meals-on"> 記錄餐點熱量</label>
+      <p class="hint">按早、午、晚餐或點心的「＋」，選餐點和份量就記好。關閉只會隱藏，不會刪除已經記的餐點。</p>
+      <p id="settings-msg" class="msg" role="status"></p>
+    </div>
+  </section>
 </main>
+
+<dialog id="item-dialog" aria-labelledby="item-title">
+  <form id="item-form" novalidate autocomplete="off">
+    <h2 id="item-title"></h2>
+    <p id="item-hint" class="hint"></p>
+    <label class="field" id="item-name-row">名稱<input id="item-name" type="text" maxlength="40"></label>
+    <label class="field">每份大卡<input id="item-kcal" type="text" inputmode="decimal" maxlength="8"></label>
+    <label class="field"><span id="item-servings-label"></span><input id="item-servings" type="text" inputmode="decimal" maxlength="8"></label>
+    <label class="field">每份蛋白質（公克，可不填）<input id="item-protein" type="text" inputmode="decimal" maxlength="8"></label>
+    <p id="item-total" role="status"></p>
+    <p id="item-msg" class="msg" role="status"></p>
+    <button type="submit">儲存</button>
+    <div class="actions">
+      <button type="button" id="item-cancel">取消</button>
+      <button type="button" id="item-remove" class="danger"></button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="pick-dialog" aria-labelledby="pick-title">
+  <div class="dialog-head">
+    <h2 id="pick-title"></h2>
+    <button type="button" id="pick-close">關閉</button>
+  </div>
+  <div id="pick-browse">
+    <label class="field">搜尋<input id="pick-search" type="search" maxlength="20" placeholder="例如：雞胸"></label>
+    <label class="field">或選清單<select id="pick-brand"></select></label>
+    <p id="pick-hint" class="hint"></p>
+    <ul id="pick-list" class="meal-list"></ul>
+    <button type="button" id="pick-new" class="wide">自己新增餐點</button>
+  </div>
+  <div id="pick-amount" hidden>
+    <h3 id="amount-name"></h3>
+    <p id="amount-info" class="hint"></p>
+    <label class="field" id="amount-kcal-row">這款沒有標示熱量，請照包裝填每份大卡<input id="amount-kcal" type="text" inputmode="decimal" maxlength="8"></label>
+    <p class="label">吃了幾份？點一下就記好</p>
+    <div id="portions" class="portions"></div>
+    <div class="other">
+      <label class="field">其他份量<input id="amount-other" type="text" inputmode="decimal" maxlength="5" placeholder="例如 0.7"></label>
+      <button type="button" id="amount-log">記下</button>
+    </div>
+    <div class="actions">
+      <button type="button" id="amount-back">換一款</button>
+      <button type="button" id="amount-edit">改這款的數字</button>
+    </div>
+  </div>
+  <p id="pick-msg" class="msg" role="status"></p>
+</dialog>
+
+<dialog id="upgrade-dialog" aria-labelledby="upgrade-title">
+  <h2 id="upgrade-title">請先匯出備份</h2>
+  <p>開始記餐點會升級這台裝置上的紀錄格式。原本的體重、睡眠、運動和喝水都會保留，但建議先備份。</p>
+  <p id="upgrade-msg" class="msg" role="status"></p>
+  <div class="stack">
+    <button type="button" id="upgrade-export">匯出備份</button>
+    <button type="button" id="upgrade-saved" hidden>我確認檔案已存好，繼續</button>
+    <button type="button" id="upgrade-skip">不備份，直接繼續</button>
+    <button type="button" id="upgrade-cancel">取消</button>
+  </div>
+</dialog>
 <footer>
   <h2>隱私與聲明</h2>
-  <p>不需要帳號。你的紀錄只存在這台裝置的瀏覽器裡，不會傳給我們或任何人，也沒有廣告或追蹤碼。下載網頁時，網站主機可能會留下一般連線紀錄（例如 IP 位址），其中不含你的健康紀錄。</p>
+  <p>不需要帳號。你的紀錄只存在這台裝置的瀏覽器裡，不會傳給我們或任何人，也沒有廣告或追蹤碼。下載網頁時，網站主機可能會留下一般連線紀錄（例如 IP 位址），其中不含你的健康紀錄。第一次記餐點時，這台裝置會多留一份升級前的紀錄，按「刪除這台裝置上的所有紀錄」會一起刪掉。</p>
   <p>這個工具只用來記錄，不提供醫療建議、診斷或治療。身體不舒服或有健康疑問，請找醫師或其他專業人員。</p>
 </footer>
 <script src="core.js"></script>
+<script src="meals.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

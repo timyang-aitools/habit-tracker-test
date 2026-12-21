@@ -13,7 +13,14 @@
     return n;
   }
 
+  const ORIGINAL = 'habit-log.v1-original'; // 升級前的第 1 版原始內容
+  const MEALS_ON = 'habit-log.meals-on';
+  const GATE = '還沒儲存，請先選擇要不要備份。';
+
   let days = {};
+  let food = Core.emptyFood();
+  let version = 1;
+  let upgradeOk = false; // 使用者已確認備份，或選擇不備份
   let blocked = false; // 讀不懂既有資料時禁止寫入，避免蓋掉
   let metric = 'weight';
   let range = 30;
@@ -29,7 +36,7 @@
     try { raw = localStorage.getItem(STORE); }
     catch { return block('這個瀏覽器不允許儲存資料，無法記錄。請檢查瀏覽器設定。'); }
     // 這裡不檢查未來日期：換時區或調整時鐘不該讓既有資料打不開。
-    try { days = raw === null ? {} : Core.parseBackup(raw); }
+    try { ({ version, days, food } = raw === null ? { version: 1, days: {}, food: Core.emptyFood() } : Core.parseStore(raw)); }
     catch { return block('這台裝置上的紀錄讀取失敗。為了不蓋掉原資料，已停止儲存。'); }
     blocked = false;
     $('fatal').hidden = true;
@@ -40,13 +47,24 @@
     $('fatal').hidden = false;
   }
   // 每次寫入前重讀，避免兩個分頁互相蓋掉。
-  function commit(change) {
+  // 沒用到餐點就一直維持第 1 版；第一次要存餐點資料時才升級。
+  function commit(change, changeFood) {
     load();
     if (blocked) return '目前無法儲存，請看頁面上方的說明。';
-    const next = change(days);
-    try { localStorage.setItem(STORE, Core.serialize(next)); }
+    const next = change ? change(days) : days;
+    const nextFood = changeFood ? changeFood(food) : food;
+    const upgrade = version === 1 && !Core.isFoodEmpty(nextFood);
+    if (upgrade && Object.keys(days).length) {
+      if (!upgradeOk) { openUpgrade(); return GATE; }
+      try { localStorage.setItem(ORIGINAL, localStorage.getItem(STORE)); }
+      catch { return '空間不足，無法先保留升級前的紀錄，所以沒有儲存。原有紀錄沒有變動。'; }
+    }
+    const nextVersion = upgrade ? 2 : version;
+    try { localStorage.setItem(STORE, Core.serialize(next, undefined, nextVersion === 2 ? nextFood : undefined)); }
     catch { return '儲存失敗，可能是空間不足。原有紀錄沒有變動。'; }
     days = next;
+    food = nextFood;
+    version = nextVersion;
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     return null;
   }
@@ -91,7 +109,7 @@
     $('next-day').disabled = formDate >= t;
   }
   // 畫面一直開著過午夜時只更新標示，不換日期也不動 lastToday，儲存前的換日詢問才會照常出現。
-  setInterval(() => { if (today() !== labelDay) updateDayLabel(); }, 60000);
+  setInterval(() => { if (today() !== labelDay) { updateDayLabel(); renderMeals(); } }, 60000);
 
   // 更新沒動過的欄位；使用者正在輸入的內容不動。
   function fill() {
@@ -102,6 +120,7 @@
       $(k).value = k in entry ? entry[k] : '';
       showError(k, '');
     }
+    renderMeals();
   }
   function validDate() {
     const d = $('date').value;
@@ -121,6 +140,7 @@
     formDate = d;
     $('date').value = d;
     say('form-msg', '');
+    sayMeal('');
     fill();
     return true;
   }
@@ -189,6 +209,287 @@
     say('form-msg', `已儲存 ${d} 的紀錄。`);
     render();
   });
+
+  // ---------- 餐點 ----------
+  const STATUS = { unverified: '未查證', conflict: '數字存疑' };
+  const SLOT_NAMES = { breakfast: '早餐', lunch: '午餐', dinner: '晚餐', snack: '點心' };
+  const PORTIONS = [[0.5, '½'], [1, '1'], [1.5, '1½'], [2, '2']];
+  const RECENT = 'recent'; // 選餐視窗的「最近吃過」
+  const OWN = 'own'; // 選餐視窗的「自己新增的」
+  let mealsOn = false;
+  try { mealsOn = localStorage.getItem(MEALS_ON) === '1'; } catch { /* 無法讀取時維持關閉 */ }
+  let undoId = null; // 剛加入的那一筆
+  let editing = null; // 編輯視窗目前在改什麼
+  let picking = null; // 選餐視窗：記到哪一餐、選了哪一款
+  const portionText = (p) => (PORTIONS.find(([v]) => v === p) || [p, String(p)])[1];
+
+  function sayMeal(text, undo) {
+    undoId = undo || null;
+    $('meal-msg').textContent = text;
+    $('meal-undo').hidden = !undoId;
+    $('meal-bar').hidden = !text; // 不用 CSS 的 :has(:empty)，WebKit 有時不會重新計算
+  }
+  // 使用者改過的數字優先於內建的。
+  const withOwn = (it) => (food.overrides[it.id] ? { ...it, ...food.overrides[it.id], status: 'own' } : it);
+  function findItem(id) {
+    const it = Meals.items.find((x) => x.id === id);
+    return it ? withOwn(it) : food.custom.find((x) => x.id === id);
+  }
+  function describe(it) {
+    const parts = [it.kcal === null ? '未標示熱量' : `${it.kcal} 大卡`];
+    if (it.protein !== null) parts.push(`蛋白質 ${it.protein} 公克`);
+    if (it.status === 'own') parts.push('自己填的數字');
+    else if (STATUS[it.status]) parts.push(STATUS[it.status]);
+    return parts.join('・');
+  }
+  // 日期規則和上面的表單一樣；訊息也要顯示在餐點區，不然看不到。
+  function mealDay() {
+    if (dayChanged()) { sayMeal($('form-msg').textContent); return null; }
+    const d = validDate();
+    if (!d) sayMeal($('form-msg').textContent);
+    return d;
+  }
+  function saveFood(change) {
+    const err = commit(null, change);
+    if (err) sayMeal(err);
+    else fill();
+    return !err;
+  }
+
+  $('meal-undo').addEventListener('click', () => {
+    const id = undoId;
+    if (id && saveFood((f) => Core.changeMeal(f, id, () => null))) sayMeal('已復原。');
+  });
+
+  function button(id, cls, text, label, click) {
+    const b = el('button', { type: 'button', id, class: cls, 'aria-label': label }, text);
+    b.addEventListener('click', click);
+    return b;
+  }
+  // 點一下打開視窗，改份量、改數字或刪除都在裡面。
+  function eatenRow(m) {
+    const protein = Core.eatenProtein(m);
+    const b = el('button', { type: 'button', id: `meal-${m.id}`, class: 'meal-main' },
+      `${m.name} × ${portionText(m.portion)} 份`, el('small', {}, `${Core.eatenKcal(m)} 大卡` + (protein === null ? '' : `・蛋白質 ${protein} 公克`)));
+    b.addEventListener('click', () => openItem({ kind: 'meal', id: m.id }));
+    return el('li', {}, b);
+  }
+  function renderMeals() {
+    $('meals').hidden = !mealsOn;
+    $('meals-on').checked = mealsOn;
+    if (!mealsOn) return;
+    const focused = document.activeElement && document.activeElement.id;
+    const list = food.meals[formDate] || [];
+    const day = formDate === today() ? '今天' : `${+formDate.slice(5, 7)}/${+formDate.slice(8)} `;
+    $('meal-total').textContent = list.length ? `${day}已記 ${Core.totalKcal(list).toLocaleString('en-US')} 大卡` : `${day}還沒記餐點`;
+    $('slots').replaceChildren(...Core.SLOTS.map((slot) => {
+      const mine = list.filter((m) => m.slot === slot);
+      return el('div', { class: 'slot', id: `slot-${slot}` },
+        el('div', { class: 'slot-head' },
+          el('h3', {}, SLOT_NAMES[slot]),
+          el('span', { class: 'slot-sum' }, mine.length ? `${Core.totalKcal(mine).toLocaleString('en-US')} 大卡` : ''),
+          button(`add-${slot}`, 'add', '＋', `記${SLOT_NAMES[slot]}`, () => openPicker(slot))),
+        el('ul', { class: 'meal-list' }, ...mine.map(eatenRow)));
+    }));
+    // 重畫會換掉按鈕，把鍵盤焦點放回同一個按鈕。
+    if (focused && document.activeElement === document.body && $(focused)) $(focused).focus({ preventScroll: true });
+  }
+
+  // ---------- 選餐 ----------
+  // 平常只看得到四格，要記的時候才打開這個視窗：先選餐點，再選份量。
+  function openPicker(slot) {
+    if (!mealDay()) return;
+    picking = { slot, id: null };
+    $('pick-title').textContent = `記${SLOT_NAMES[slot]}`;
+    $('pick-search').value = '';
+    $('pick-brand').value = Core.recentItemIds(food).some(findItem) ? RECENT : Meals.brands[0].id;
+    renderPicker();
+    $('pick-dialog').showModal();
+  }
+  function pickList() {
+    const q = $('pick-search').value.trim().toLowerCase();
+    if (q) return [...Meals.items.map(withOwn), ...food.custom].filter((it) => (it.fullName || it.name).toLowerCase().includes(q));
+    const b = $('pick-brand').value;
+    if (b === RECENT) return Core.recentItemIds(food).map(findItem).filter(Boolean).slice(0, 15);
+    if (b === OWN) return food.custom;
+    return Meals.items.filter((x) => x.brand === b).map(withOwn);
+  }
+  function renderPicker() {
+    say('pick-msg', '');
+    const it = picking.id && findItem(picking.id);
+    if (picking.id && !it) picking.id = null; // 例如在別的分頁被刪掉
+    $('pick-browse').hidden = !!it;
+    $('pick-amount').hidden = !it;
+    if (it) {
+      $('amount-name').textContent = it.fullName || it.name;
+      $('amount-info').textContent = `每份 ${describe(it)}`;
+      $('amount-kcal-row').hidden = it.kcal !== null;
+      $('amount-kcal').value = '';
+      $('amount-other').value = '';
+      return;
+    }
+    const list = pickList();
+    const b = $('pick-brand').value;
+    const searching = !!$('pick-search').value.trim();
+    // 搜尋時會混到各家的，名稱前面要有品牌。
+    const brand = searching ? null : Meals.brands.find((x) => x.id === b);
+    $('pick-hint').textContent = searching ? (list.length ? '' : '找不到，可以自己新增。')
+      : brand ? `${brand.hint}數字抄寫於 ${Meals.COPIED_ON}，請以包裝標示為準。`
+        : list.length ? '' : b === RECENT ? '還沒有吃過的紀錄，請選品牌或搜尋。' : '還沒有自己新增的餐點。';
+    $('pick-list').replaceChildren(...list.map((x) => {
+      const pick = el('button', { type: 'button', id: `pick-${x.id}`, class: 'meal-main' }, brand ? x.name : x.fullName || x.name, el('small', {}, describe(x)));
+      pick.addEventListener('click', () => { picking.id = x.id; renderPicker(); });
+      return el('li', {}, pick);
+    }));
+  }
+  function logPick(portion) {
+    const d = mealDay();
+    if (!d) return $('pick-dialog').close();
+    load(); // 其他分頁可能剛改過數字
+    const it = findItem(picking.id);
+    if (!it) return renderPicker();
+    let item = it;
+    let override = null;
+    // 沒有標示熱量的，記的同時把填的數字存起來，下次就不用再填。
+    if (it.kcal === null) {
+      const r = Core.parseInput('kcal', $('amount-kcal').value);
+      if (r.error || r.value === null) return say('pick-msg', r.error || '請先照包裝填每份大卡。', true);
+      item = { ...it, kcal: Math.round(r.value) };
+      override = { kcal: item.kcal, protein: it.protein };
+    }
+    const mealId = `m-${crypto.randomUUID()}`;
+    const { slot } = picking;
+    const err = commit(null, (f) => Core.addMeal(override ? { ...f, overrides: { ...f.overrides, [it.id]: override } } : f, d, slot, item, mealId, portion));
+    if (err) return say('pick-msg', err, true);
+    $('pick-dialog').close();
+    fill();
+    sayMeal(`已記到${SLOT_NAMES[slot]}：${item.fullName || item.name} ${portionText(portion)} 份`, mealId);
+  }
+  $('portions').append(...PORTIONS.map(([v, label]) => button(`portion-${String(v).replace('.', '-')}`, '', label, `${label} 份`, () => logPick(v))));
+  $('amount-log').addEventListener('click', () => {
+    const r = Core.parseInput('portion', $('amount-other').value);
+    if (r.error || r.value === null) return say('pick-msg', r.error || '請填份量。', true);
+    logPick(r.value);
+  });
+  $('amount-back').addEventListener('click', () => { picking.id = null; renderPicker(); });
+  $('amount-edit').addEventListener('click', () => {
+    const custom = food.custom.some((c) => c.id === picking.id);
+    openItem({ kind: custom ? 'custom' : 'builtin', id: picking.id });
+  });
+  $('pick-brand').append(el('option', { value: RECENT }, '最近吃過'), ...Meals.brands.map((b) => el('option', { value: b.id }, b.name)), el('option', { value: OWN }, '自己新增的'));
+  $('pick-brand').addEventListener('change', () => { $('pick-search').value = ''; renderPicker(); });
+  $('pick-search').addEventListener('input', renderPicker);
+  $('pick-new').addEventListener('click', () => openItem({ kind: 'new' }));
+  $('pick-close').addEventListener('click', () => $('pick-dialog').close());
+  $('meals-on').addEventListener('change', () => {
+    const on = $('meals-on').checked;
+    try { localStorage.setItem(MEALS_ON, on ? '1' : '0'); }
+    catch {
+      $('meals-on').checked = mealsOn;
+      return say('settings-msg', '設定無法儲存。', true);
+    }
+    mealsOn = on;
+    sayMeal('');
+    renderMeals();
+    say('settings-msg', on ? '已打開，餐點區在「儲存」按鈕下方。' : '已隱藏，記過的餐點都還在。');
+  });
+
+  // ---------- 編輯餐點 ----------
+  function openItem(target, hint) {
+    const meal = target.kind === 'meal' ? Object.values(food.meals).flat().find((m) => m.id === target.id) : null;
+    const it = meal || (target.kind === 'new' ? null : findItem(target.id));
+    if (!it && target.kind !== 'new') return fill();
+    editing = target;
+    const named = target.kind === 'new' || target.kind === 'custom';
+    $('item-title').textContent = target.kind === 'new' ? '新增餐點' : it.fullName || it.name;
+    $('item-hint').textContent = hint || (meal ? `${SLOT_NAMES[meal.slot]}。只改這一筆，不會影響清單。` : '只影響之後記的，已經記過的不會變。');
+    $('item-name-row').hidden = !named;
+    $('item-servings-label').textContent = meal ? '吃了幾份' : '這包有幾份';
+    $('item-name').value = named && it ? it.name : '';
+    $('item-kcal').value = it && it.kcal !== null ? it.kcal : '';
+    $('item-servings').value = meal ? meal.portion : '1';
+    $('item-protein').value = it && it.protein !== null ? it.protein : '';
+    const remove = meal ? '刪除這一筆' : target.kind === 'custom' ? '刪除這款餐點' : target.kind === 'builtin' && food.overrides[target.id] ? '恢復內建數字' : '';
+    $('item-remove').textContent = remove;
+    $('item-remove').hidden = !remove;
+    say('item-msg', '');
+    showPack();
+    $('item-dialog').showModal();
+  }
+  // 餐點紀錄存「每份數字 × 份量」；清單項目存整包的數字。
+  function readPack() {
+    const texts = { kcal: $('item-kcal').value, servings: $('item-servings').value, portion: $('item-servings').value, protein: $('item-protein').value };
+    return editing.kind === 'meal' ? Core.mealNumbers(texts) : Core.packTotals(texts);
+  }
+  function showPack() {
+    const t = readPack();
+    const kcal = t.portion ? Core.eatenKcal(t) : t.kcal;
+    const protein = t.portion ? Core.eatenProtein(t) : t.protein;
+    $('item-total').textContent = t.error ? '' : `${t.portion ? '共' : '整包'} ${kcal} 大卡` + (protein === null ? '' : `・蛋白質 ${protein} 公克`);
+  }
+  $('item-form').addEventListener('input', () => { say('item-msg', ''); showPack(); });
+  function finishItem(change, then) {
+    const err = commit(null, change);
+    if (err) return say('item-msg', err, true);
+    $('item-dialog').close();
+    if (then) then();
+    if ($('pick-dialog').open) renderPicker();
+    sayMeal('');
+    fill();
+  }
+  $('item-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const { kind, id } = editing;
+    const name = $('item-name').value.trim();
+    if ((kind === 'new' || kind === 'custom') && !name) return say('item-msg', '請填名稱。', true);
+    const t = readPack();
+    if (t.error) return say('item-msg', `${t.error}。`, true);
+    if (kind === 'meal') return finishItem((f) => Core.changeMeal(f, id, (m) => ({ ...m, ...t })));
+    if (kind === 'builtin') return finishItem((f) => ({ ...f, overrides: { ...f.overrides, [id]: t } }));
+    if (kind === 'custom') return finishItem((f) => ({ ...f, custom: f.custom.map((c) => (c.id === id ? { id, name, ...t } : c)) }));
+    // 從選餐視窗新增的，存好就直接選它，接著選份量。
+    const newId = `c-${crypto.randomUUID()}`;
+    finishItem((f) => ({ ...f, custom: [...f.custom, { id: newId, name, ...t }] }), () => { if (picking) picking.id = newId; });
+  });
+  $('item-remove').addEventListener('click', () => {
+    const { kind, id } = editing;
+    if (kind === 'meal') {
+      if (!confirm('要刪除這一筆嗎？')) return;
+      return finishItem((f) => Core.changeMeal(f, id, () => null));
+    }
+    if (kind === 'custom') {
+      if (!confirm('要刪除這款餐點嗎？已經記過的紀錄會留著。')) return;
+      if (picking && picking.id === id) picking.id = null;
+      return finishItem((f) => ({ ...f, custom: f.custom.filter((c) => c.id !== id) }));
+    }
+    finishItem((f) => {
+      const overrides = { ...f.overrides };
+      delete overrides[id];
+      return { ...f, overrides };
+    });
+  });
+  $('item-cancel').addEventListener('click', () => $('item-dialog').close());
+
+  // ---------- 升級前備份 ----------
+  function openUpgrade() {
+    say('upgrade-msg', '');
+    $('upgrade-saved').hidden = true;
+    $('upgrade-dialog').showModal();
+  }
+  // 匯出不等於存好，要使用者自己確認。放行後不自動補做剛才的動作，避免重複加。
+  function allowUpgrade() {
+    upgradeOk = true;
+    $('upgrade-dialog').close();
+    for (const id of ['meal-msg', 'pick-msg', 'item-msg', 'backup-msg']) {
+      if ($(id).textContent === GATE) say(id, '可以繼續了，請再按一次。');
+    }
+  }
+  $('upgrade-export').addEventListener('click', async () => {
+    if (await exportBackup('upgrade-msg')) $('upgrade-saved').hidden = false;
+  });
+  $('upgrade-saved').addEventListener('click', allowUpgrade);
+  $('upgrade-skip').addEventListener('click', allowUpgrade);
+  $('upgrade-cancel').addEventListener('click', () => $('upgrade-dialog').close());
 
   // ---------- 趨勢 ----------
   function tabs(id, items, get, set) {
@@ -331,16 +632,20 @@
   function render() { renderChart(); renderRows(); }
 
   // ---------- 備份 ----------
-  $('export').addEventListener('click', async () => {
+  // 照目前的資料版本匯出，所以升級前匯出的檔案舊版也能讀。回傳有沒有交出檔案。
+  async function exportBackup(msg) {
     load();
-    if (blocked) return say('backup-msg', '紀錄讀取失敗，無法匯出。', true);
-    if (!Object.keys(days).length) return say('backup-msg', '還沒有紀錄可以匯出。', true);
+    if (blocked) return say(msg, '紀錄讀取失敗，無法匯出。', true);
+    if (!Object.keys(days).length && Core.isFoodEmpty(food)) return say(msg, '還沒有紀錄可以匯出。', true);
     const name = `habit-log-${today()}.json`;
-    const file = new File([Core.serialize(days, new Date().toISOString())], name, { type: 'application/json' });
+    const file = new File([Core.serialize(days, new Date().toISOString(), version === 2 ? food : undefined)], name, { type: 'application/json' });
     // iPhone 主畫面 App 的下載不可靠，改用系統分享選單，由使用者選「儲存到檔案」。
     if (isIOS && navigator.canShare && navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ files: [file] }); return say('backup-msg', '已交給你選的位置，請確認檔案有存好。'); }
-      catch (e) { if (e.name === 'AbortError') return say('backup-msg', '已取消匯出。'); }
+      try {
+        await navigator.share({ files: [file] });
+        say(msg, '已交給你選的位置，請確認檔案有存好。');
+        return true;
+      } catch (e) { if (e.name === 'AbortError') return say(msg, '已取消匯出。'); }
     }
     const url = URL.createObjectURL(file);
     const a = el('a', { href: url, download: name });
@@ -348,8 +653,26 @@
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
-    say('backup-msg', `已開始下載 ${name}，請確認檔案有存好。`);
-  });
+    say(msg, `已開始下載 ${name}，請確認檔案有存好。`);
+    return true;
+  }
+  $('export').addEventListener('click', () => exportBackup('backup-msg'));
+
+  // 紀錄和餐點一起比對，畫面上合成一份新增數和一張衝突表。
+  function mergeAll(useBackup) {
+    const d = Core.merge(days, pending.days, useBackup);
+    const f = Core.mergeFood(food, pending.food, useBackup);
+    return { added: d.added + f.added, conflicts: [...d.conflicts, ...f.conflicts] };
+  }
+  function conflictCells(c) {
+    if (!c.kind) return [c.day, `${METRICS[c.key].label}（${METRICS[c.key].unit}）`, String(c.device), String(c.backup)];
+    const base = c.kind === 'override' ? Meals.items.find((x) => x.id === c.item) : null;
+    const text = (x) => {
+      const part = x.portion ? { kcal: Core.eatenKcal(x), protein: Core.eatenProtein(x) } : x;
+      return [x.slot ? SLOT_NAMES[x.slot] : '', x.name, x.portion ? `${portionText(x.portion)} 份` : '', `${part.kcal} 大卡`, part.protein === null ? '' : `蛋白質 ${part.protein} 公克`].filter(Boolean).join(' ');
+    };
+    return [c.day || '－', c.kind === 'meal' ? '餐點' : c.kind === 'custom' ? '自訂餐點' : `${base ? base.fullName : '餐點'}的數字`, text(c.device), text(c.backup)];
+  }
 
   let pending = null; // 已通過檢查、等使用者確認的備份內容
   let reviewed = ''; // 使用者看到的比對結果，用來發現確認前資料又變了
@@ -363,8 +686,7 @@
     const n = r.conflicts.length;
     $('import-summary').textContent = `會新增 ${r.added} 項紀錄。` + (n ? `有 ${n} 項和這台裝置上的數字不同：` : '現有紀錄不會變動。');
     $('conflict-box').hidden = !n;
-    $('conflict-rows').replaceChildren(...r.conflicts.map((c) => el('tr', {},
-      el('td', {}, c.day), el('td', {}, `${METRICS[c.key].label}（${METRICS[c.key].unit}）`), el('td', {}, String(c.device)), el('td', {}, String(c.backup)))));
+    $('conflict-rows').replaceChildren(...r.conflicts.map((c) => el('tr', {}, ...conflictCells(c).map((t) => el('td', {}, t)))));
     $('keep-device').checked = true;
     $('import-review').hidden = false;
     $('import-review').focus();
@@ -378,19 +700,20 @@
     load();
     if (blocked) return say('backup-msg', '紀錄讀取失敗，已停止匯入。', true);
     const useBackup = $('use-backup').checked;
-    const r = Core.merge(days, pending, useBackup);
+    const r = mergeAll(useBackup);
     if (JSON.stringify([r.added, r.conflicts]) !== reviewed) {
       showImport(r);
       return say('backup-msg', '確認期間紀錄有變動，請再看一次比對結果。', true);
     }
     const incoming = pending;
-    const err = commit((x) => Core.merge(x, incoming, useBackup).days);
+    const err = commit((x) => Core.merge(x, incoming.days, useBackup).days, (f) => Core.mergeFood(f, incoming.food, useBackup).food);
     if (err) return say('backup-msg', err, true);
     closeImport();
     fill();
     render();
     const n = r.conflicts.length;
-    say('backup-msg', `匯入完成：新增 ${r.added} 項` + (n ? `，${n} 項不同的數字${useBackup ? '已改用備份檔' : '保留裝置上的'}。` : '。'));
+    say('backup-msg', `匯入完成：新增 ${r.added} 項` + (n ? `，${n} 項不同的數字${useBackup ? '已改用備份檔' : '保留裝置上的'}。` : '。')
+      + (!mealsOn && !Core.isFoodEmpty(incoming.food) ? '裡面有餐點資料，到「設定」打開「記錄餐點熱量」就看得到。' : ''));
   });
 
   $('import').addEventListener('change', async () => {
@@ -400,13 +723,16 @@
     say('backup-msg', '');
     try {
       if (file.size > Core.MAX_IMPORT_BYTES) throw new Error('檔案太大，不是正常的備份檔');
-      const incoming = Core.parseBackup(await file.text(), today());
-      if (!Object.keys(incoming).length) throw new Error('備份檔裡沒有任何紀錄');
+      const incoming = Core.parseStore(await file.text(), today());
+      if (!Object.keys(incoming.days).length && Core.isFoodEmpty(incoming.food)) throw new Error('備份檔裡沒有任何紀錄');
       load();
       if (blocked) throw new Error('這台裝置上的紀錄讀取失敗，已停止寫入');
-      const r = Core.merge(days, incoming);
-      if (!r.added && !r.conflicts.length) return say('backup-msg', '備份檔的內容這台裝置都有了，沒有變動。');
       pending = incoming;
+      const r = mergeAll(false);
+      if (!r.added && !r.conflicts.length) {
+        pending = null;
+        return say('backup-msg', '備份檔的內容這台裝置都有了，沒有變動。');
+      }
       showImport(r);
     } catch (e) {
       say('backup-msg', `匯入失敗：${e.message}。原有紀錄沒有變動。`, true);
@@ -417,9 +743,11 @@
 
   $('wipe').addEventListener('click', () => {
     if (!confirm('要刪除這台裝置上的所有紀錄嗎？刪除後無法復原，建議先匯出備份。')) return;
-    try { localStorage.removeItem(STORE); } catch { return say('backup-msg', '刪除失敗。', true); }
+    try { localStorage.removeItem(STORE); localStorage.removeItem(ORIGINAL); } catch { return say('backup-msg', '刪除失敗。', true); }
+    upgradeOk = false;
     load();
     touched.clear();
+    sayMeal('');
     fill();
     render();
     say('backup-msg', '已刪除所有紀錄。');
